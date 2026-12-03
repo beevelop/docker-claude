@@ -1,110 +1,80 @@
 # beevelop/claude
 
-Docker image for [Claude Code](https://code.claude.com/) with remote control support. Designed for 24/7 headless operation on a remote server, accessible via the Claude mobile/web app.
+A container for [Claude Code Remote Control](https://code.claude.com/docs/en/remote-control) on a remote development machine. It includes Claude Code, Node.js 24 LTS, Python 3, Git, and common build tools on Ubuntu 26.04 LTS. Images are published for `linux/amd64` and `linux/arm64`.
 
-Based on `ubuntu:24.04` with a full developer toolchain (Node.js 22, Python 3, build-essential, ripgrep, fzf, etc.) and Claude Code CLI pre-installed via the official installer.
+## Start a session
 
-## Quick Start
+A supported Claude subscription with Remote Control enabled is required. Start the first session with a terminal and the two named volumes below.
 
-```bash
-docker run -d \
+```sh
+docker run --rm -it \
   --name claude \
-  --restart unless-stopped \
-  -e DEPLOY_KEY_B64="$(base64 < deploy_key | tr -d '\n')" \
-  -e GIT_REPO=git@github.com:your-org/your-repo.git \
-  -e GIT_USER_NAME="Claude Code" \
-  -e GIT_USER_EMAIL="claude@example.com" \
-  -v claude_config:/home/developer/.claude \
-  -v claude_workspace:/workspace \
-  --tty --interactive \
+  --mount source=claude_config,target=/home/developer/.claude \
+  --mount source=claude_workspace,target=/workspace \
   beevelop/claude:latest
 ```
 
-## First Launch — Interactive Login
+Follow the browser sign-in URL from `claude auth login`, then review the workspace trust and Remote Control prompts in the terminal. Open the session URL that Claude Code prints. The configuration volume retains the login and trust decision. To run in the background after setup, use `-dit --restart unless-stopped` in place of `--rm -it`. Use `docker attach claude` to return to the terminal and Docker's `Ctrl+P Ctrl+Q` sequence to detach.
 
-Remote control mode requires an OAuth login (API keys are **not** supported). On first launch, you must attach to the container and complete the login flow:
+The image runs as the `developer` user. Give that user write access to any bind-mounted workspace or configuration directory. Install additional system packages when building a derived image, then switch back to `USER developer`.
 
-1. **Start the container** (see Quick Start above).
+## Clone a repository on first start
 
-2. **Attach to the running container:**
-   ```bash
-   docker attach claude
-   ```
+Set `GIT_REPO` to clone into an empty `/workspace`. For a private GitHub repository, mount a repo-scoped SSH key readable by the container user and point `DEPLOY_KEY_FILE` at it. GitHub host keys are verified against the [published fingerprints](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/githubs-ssh-key-fingerprints).
 
-3. **Complete the OAuth login** — the entrypoint will automatically run `claude login`. Follow the URL printed in the terminal to authenticate in your browser.
-
-4. **After login succeeds**, press `Ctrl+C` to continue. The entrypoint will then launch `claude remote-control`.
-
-5. **Detach from the container** with `Ctrl+P` then `Ctrl+Q` (Docker's detach sequence). The container continues running in the background.
-
-Subsequent container restarts will use the persisted credentials and skip the login step entirely.
-
-## Credential Storage & Persistence
-
-Claude Code stores its credentials in these locations inside the container:
-
-| Path | Purpose |
-|------|---------|
-| `/home/developer/.claude/.credentials.json` | OAuth tokens (access + refresh) |
-| `/home/developer/.claude.json` | Account metadata and onboarding state |
-| `/home/developer/.claude/` | Full config directory (credentials, settings, history) |
-
-To persist credentials across container restarts, mount a volume at `/home/developer/.claude`:
-
-```yaml
-volumes:
-  - claude_config:/home/developer/.claude
+```sh
+docker run --rm -it \
+  --mount source=claude_config,target=/home/developer/.claude \
+  --mount source=claude_workspace,target=/workspace \
+  --mount "type=bind,source=$PWD/deploy_key,target=/run/secrets/deploy_key,readonly" \
+  -e DEPLOY_KEY_FILE=/run/secrets/deploy_key \
+  -e GIT_REPO=git@github.com:your-org/your-repo.git \
+  beevelop/claude:latest
 ```
 
-The image pre-seeds `/home/developer/.claude.json` with onboarding state so Claude Code does not prompt for initial setup.
+| Variable | Purpose |
+| --- | --- |
+| `DEPLOY_KEY_FILE` | Path to a mounted SSH private key. |
+| `DEPLOY_KEY_B64` | Existing base64 key option. Prefer a mounted file to keep the value out of Docker environment metadata. |
+| `GIT_REPO` | Repository URL to clone into the empty workspace. |
+| `GIT_BRANCH` | Optional branch to clone. |
+| `GIT_USER_NAME`, `GIT_USER_EMAIL` | Optional Git commit identity. |
+| `INIT_COMMAND` | Optional shell command run once per configuration volume. |
+| `CLAUDE_PERMISSION_MODE` | Starting [permission mode](https://code.claude.com/docs/en/permission-modes). Defaults to `acceptEdits`. |
+| `CLAUDE_SESSION_NAME` | Optional session title visible on Claude. |
+| `CLAUDE_EXTRA_ARGS` | Additional space-delimited Remote Control options. |
 
-## Environment Variables
+Use the same persisted configuration and workspace directories when upgrading an existing deployment. If the CLI prompts for authentication or trust after an upgrade, attach a terminal and complete those prompts. For Compose, set `tty: true` and `stdin_open: true`.
 
-| Variable | Required | Description |
-|----------|----------|-------------|
-| `DEPLOY_KEY_B64` | No | Base64-encoded SSH private key for git authentication |
-| `GIT_REPO` | No | SSH clone URL (e.g., `git@github.com:org/repo.git`) |
-| `GIT_BRANCH` | No | Branch to clone (defaults to repo default) |
-| `GIT_USER_NAME` | No | Git commit author name |
-| `GIT_USER_EMAIL` | No | Git commit author email |
-| `CLAUDE_PERMISSION_MODE` | No | Permission mode for `remote-control`: `default`, `acceptEdits` (default), `bypassPermissions`, `dontAsk`, `plan` |
-| `CLAUDE_SESSION_NAME` | No | Custom session title visible in claude.ai/code (e.g., `"My Project"`) |
-| `INIT_COMMAND` | No | One-time setup command (runs once on first launch, tracked via stamp file) |
-| `CLAUDE_EXTRA_ARGS` | No | Extra flags passed to `claude remote-control` |
+## Build and verify
 
-## Git Authentication
+```sh
+docker build --check .
+docker build -t beevelop/claude:local .
+docker run --rm beevelop/claude:local --version
+```
 
-The image supports SSH deploy keys for git clone/push. GitHub host keys are baked into the image at build time, so there is no interactive prompt.
+The Dockerfile pins the Claude Code release and verifies the native binary against Anthropic's release manifest. To try the current vendor channel locally, pass `--build-arg CLAUDE_CODE_VERSION=stable` or `latest` and build with `--no-cache`. Update the deployed CLI by rebuilding or pulling the image.
 
-1. Generate a deploy key:
-   ```bash
-   ssh-keygen -t ed25519 -f deploy_key -N ""
-   ```
+## All Docker images
 
-2. Add `deploy_key.pub` as a deploy key to your GitHub repo (with write access).
+| Badge | Docker Hub | Build Status | Published | Release / Tag | License |
+| --- | --- | --- | --- | --- | --- |
+| [![beevelop/base](https://img.shields.io/badge/beevelop%2Fbase-grey?style=flat-square&logo=github)](https://github.com/beevelop/docker-base) | [![beevelop/base Docker Hub pulls](https://img.shields.io/docker/pulls/beevelop/base?style=flat-square)](https://hub.docker.com/r/beevelop/base)<br>[![beevelop/base Docker Hub stars](https://img.shields.io/docker/stars/beevelop/base?style=flat-square)](https://hub.docker.com/r/beevelop/base)<br>[![beevelop/base latest image size](https://img.shields.io/docker/image-size/beevelop/base/latest?style=flat-square)](https://hub.docker.com/r/beevelop/base/tags?name=latest) | [![beevelop/base build status](https://img.shields.io/github/actions/workflow/status/beevelop/docker-base/docker.yml?style=flat-square&branch=latest)](https://github.com/beevelop/docker-base/actions/workflows/docker.yml) | [![beevelop/base GitHub release date](https://img.shields.io/github/release-date/beevelop/docker-base?style=flat-square&display_date=published_at)](https://github.com/beevelop/docker-base/releases/latest) | [![beevelop/base latest GitHub release](https://img.shields.io/github/v/release/beevelop/docker-base?style=flat-square)](https://github.com/beevelop/docker-base/releases/latest)<br>[![CalVer YYYY.MM.MICRO](https://img.shields.io/badge/CalVer-YYYY.MM.MICRO-22bfda.svg?style=flat-square)](https://calver.org/) | [![beevelop/base license](https://img.shields.io/github/license/beevelop/docker-base?style=flat-square)](https://github.com/beevelop/docker-base/blob/latest/LICENSE) |
+| [![beevelop/java](https://img.shields.io/badge/beevelop%2Fjava-grey?style=flat-square&logo=github)](https://github.com/beevelop/docker-java) | [![beevelop/java Docker Hub pulls](https://img.shields.io/docker/pulls/beevelop/java?style=flat-square)](https://hub.docker.com/r/beevelop/java)<br>[![beevelop/java Docker Hub stars](https://img.shields.io/docker/stars/beevelop/java?style=flat-square)](https://hub.docker.com/r/beevelop/java)<br>[![beevelop/java latest image size](https://img.shields.io/docker/image-size/beevelop/java/latest?style=flat-square)](https://hub.docker.com/r/beevelop/java/tags?name=latest) | [![beevelop/java build status](https://img.shields.io/github/actions/workflow/status/beevelop/docker-java/docker.yml?style=flat-square&branch=latest)](https://github.com/beevelop/docker-java/actions/workflows/docker.yml) | [![beevelop/java GitHub release date](https://img.shields.io/github/release-date/beevelop/docker-java?style=flat-square&display_date=published_at)](https://github.com/beevelop/docker-java/releases/latest) | [![beevelop/java latest GitHub release](https://img.shields.io/github/v/release/beevelop/docker-java?style=flat-square)](https://github.com/beevelop/docker-java/releases/latest)<br>[![CalVer YYYY.MM.MICRO](https://img.shields.io/badge/CalVer-YYYY.MM.MICRO-22bfda.svg?style=flat-square)](https://calver.org/) | [![beevelop/java license](https://img.shields.io/github/license/beevelop/docker-java?style=flat-square)](https://github.com/beevelop/docker-java/blob/latest/LICENSE) |
+| [![beevelop/android](https://img.shields.io/badge/beevelop%2Fandroid-grey?style=flat-square&logo=github)](https://github.com/beevelop/docker-android) | [![beevelop/android Docker Hub pulls](https://img.shields.io/docker/pulls/beevelop/android?style=flat-square)](https://hub.docker.com/r/beevelop/android)<br>[![beevelop/android Docker Hub stars](https://img.shields.io/docker/stars/beevelop/android?style=flat-square)](https://hub.docker.com/r/beevelop/android)<br>[![beevelop/android latest image size](https://img.shields.io/docker/image-size/beevelop/android/latest?style=flat-square)](https://hub.docker.com/r/beevelop/android/tags?name=latest) | [![beevelop/android build status](https://img.shields.io/github/actions/workflow/status/beevelop/docker-android/docker.yml?style=flat-square&branch=latest)](https://github.com/beevelop/docker-android/actions/workflows/docker.yml) | [![beevelop/android GitHub release date](https://img.shields.io/github/release-date/beevelop/docker-android?style=flat-square&display_date=published_at)](https://github.com/beevelop/docker-android/releases/latest) | [![beevelop/android latest GitHub release](https://img.shields.io/github/v/release/beevelop/docker-android?style=flat-square)](https://github.com/beevelop/docker-android/releases/latest)<br>[![CalVer YYYY.MM.MICRO](https://img.shields.io/badge/CalVer-YYYY.MM.MICRO-22bfda.svg?style=flat-square)](https://calver.org/) | [![beevelop/android license](https://img.shields.io/github/license/beevelop/docker-android?style=flat-square)](https://github.com/beevelop/docker-android/blob/latest/LICENSE) |
+| [![beevelop/android-nodejs](https://img.shields.io/badge/beevelop%2Fandroid--nodejs-grey?style=flat-square&logo=github)](https://github.com/beevelop/docker-android-nodejs) | [![beevelop/android-nodejs Docker Hub pulls](https://img.shields.io/docker/pulls/beevelop/android-nodejs?style=flat-square)](https://hub.docker.com/r/beevelop/android-nodejs)<br>[![beevelop/android-nodejs Docker Hub stars](https://img.shields.io/docker/stars/beevelop/android-nodejs?style=flat-square)](https://hub.docker.com/r/beevelop/android-nodejs)<br>[![beevelop/android-nodejs latest image size](https://img.shields.io/docker/image-size/beevelop/android-nodejs/latest?style=flat-square)](https://hub.docker.com/r/beevelop/android-nodejs/tags?name=latest) | [![beevelop/android-nodejs build status](https://img.shields.io/github/actions/workflow/status/beevelop/docker-android-nodejs/docker.yml?style=flat-square&branch=latest)](https://github.com/beevelop/docker-android-nodejs/actions/workflows/docker.yml) | [![beevelop/android-nodejs GitHub release date](https://img.shields.io/github/release-date/beevelop/docker-android-nodejs?style=flat-square&display_date=published_at)](https://github.com/beevelop/docker-android-nodejs/releases/latest) | [![beevelop/android-nodejs latest GitHub release](https://img.shields.io/github/v/release/beevelop/docker-android-nodejs?style=flat-square)](https://github.com/beevelop/docker-android-nodejs/releases/latest)<br>[![CalVer YYYY.MM.MICRO](https://img.shields.io/badge/CalVer-YYYY.MM.MICRO-22bfda.svg?style=flat-square)](https://calver.org/) | [![beevelop/android-nodejs license](https://img.shields.io/github/license/beevelop/docker-android-nodejs?style=flat-square)](https://github.com/beevelop/docker-android-nodejs/blob/latest/LICENSE) |
+| [![beevelop/cordova](https://img.shields.io/badge/beevelop%2Fcordova-grey?style=flat-square&logo=github)](https://github.com/beevelop/docker-cordova) | [![beevelop/cordova Docker Hub pulls](https://img.shields.io/docker/pulls/beevelop/cordova?style=flat-square)](https://hub.docker.com/r/beevelop/cordova)<br>[![beevelop/cordova Docker Hub stars](https://img.shields.io/docker/stars/beevelop/cordova?style=flat-square)](https://hub.docker.com/r/beevelop/cordova)<br>[![beevelop/cordova latest image size](https://img.shields.io/docker/image-size/beevelop/cordova/latest?style=flat-square)](https://hub.docker.com/r/beevelop/cordova/tags?name=latest) | [![beevelop/cordova build status](https://img.shields.io/github/actions/workflow/status/beevelop/docker-cordova/docker.yml?style=flat-square&branch=latest)](https://github.com/beevelop/docker-cordova/actions/workflows/docker.yml) | [![beevelop/cordova GitHub release date](https://img.shields.io/github/release-date/beevelop/docker-cordova?style=flat-square&display_date=published_at)](https://github.com/beevelop/docker-cordova/releases/latest) | [![beevelop/cordova latest GitHub release](https://img.shields.io/github/v/release/beevelop/docker-cordova?style=flat-square)](https://github.com/beevelop/docker-cordova/releases/latest)<br>[![CalVer YYYY.MM.MICRO](https://img.shields.io/badge/CalVer-YYYY.MM.MICRO-22bfda.svg?style=flat-square)](https://calver.org/) | [![beevelop/cordova license](https://img.shields.io/github/license/beevelop/docker-cordova?style=flat-square)](https://github.com/beevelop/docker-cordova/blob/latest/LICENSE) |
+| [![beevelop/ionic](https://img.shields.io/badge/beevelop%2Fionic-grey?style=flat-square&logo=github)](https://github.com/beevelop/docker-ionic) | [![beevelop/ionic Docker Hub pulls](https://img.shields.io/docker/pulls/beevelop/ionic?style=flat-square)](https://hub.docker.com/r/beevelop/ionic)<br>[![beevelop/ionic Docker Hub stars](https://img.shields.io/docker/stars/beevelop/ionic?style=flat-square)](https://hub.docker.com/r/beevelop/ionic)<br>[![beevelop/ionic latest image size](https://img.shields.io/docker/image-size/beevelop/ionic/latest?style=flat-square)](https://hub.docker.com/r/beevelop/ionic/tags?name=latest) | [![beevelop/ionic build status](https://img.shields.io/github/actions/workflow/status/beevelop/docker-ionic/docker.yml?style=flat-square&branch=latest)](https://github.com/beevelop/docker-ionic/actions/workflows/docker.yml) | [![beevelop/ionic GitHub release date](https://img.shields.io/github/release-date/beevelop/docker-ionic?style=flat-square&display_date=published_at)](https://github.com/beevelop/docker-ionic/releases/latest) | [![beevelop/ionic latest GitHub release](https://img.shields.io/github/v/release/beevelop/docker-ionic?style=flat-square)](https://github.com/beevelop/docker-ionic/releases/latest)<br>[![CalVer YYYY.MM.MICRO](https://img.shields.io/badge/CalVer-YYYY.MM.MICRO-22bfda.svg?style=flat-square)](https://calver.org/) | [![beevelop/ionic license](https://img.shields.io/github/license/beevelop/docker-ionic?style=flat-square)](https://github.com/beevelop/docker-ionic/blob/latest/LICENSE) |
+| [![beevelop/nginx-basic-auth](https://img.shields.io/badge/beevelop%2Fnginx--basic--auth-grey?style=flat-square&logo=github)](https://github.com/beevelop/docker-nginx-basic-auth) | [![beevelop/nginx-basic-auth Docker Hub pulls](https://img.shields.io/docker/pulls/beevelop/nginx-basic-auth?style=flat-square)](https://hub.docker.com/r/beevelop/nginx-basic-auth)<br>[![beevelop/nginx-basic-auth Docker Hub stars](https://img.shields.io/docker/stars/beevelop/nginx-basic-auth?style=flat-square)](https://hub.docker.com/r/beevelop/nginx-basic-auth)<br>[![beevelop/nginx-basic-auth latest image size](https://img.shields.io/docker/image-size/beevelop/nginx-basic-auth/latest?style=flat-square)](https://hub.docker.com/r/beevelop/nginx-basic-auth/tags?name=latest) | [![beevelop/nginx-basic-auth build status](https://img.shields.io/github/actions/workflow/status/beevelop/docker-nginx-basic-auth/docker.yml?style=flat-square&branch=latest)](https://github.com/beevelop/docker-nginx-basic-auth/actions/workflows/docker.yml) | [![beevelop/nginx-basic-auth GitHub release date](https://img.shields.io/github/release-date/beevelop/docker-nginx-basic-auth?style=flat-square&display_date=published_at)](https://github.com/beevelop/docker-nginx-basic-auth/releases/latest) | [![beevelop/nginx-basic-auth latest GitHub release](https://img.shields.io/github/v/release/beevelop/docker-nginx-basic-auth?style=flat-square)](https://github.com/beevelop/docker-nginx-basic-auth/releases/latest)<br>[![CalVer YYYY.MM.MICRO](https://img.shields.io/badge/CalVer-YYYY.MM.MICRO-22bfda.svg?style=flat-square)](https://calver.org/) | [![beevelop/nginx-basic-auth license](https://img.shields.io/github/license/beevelop/docker-nginx-basic-auth?style=flat-square)](https://github.com/beevelop/docker-nginx-basic-auth/blob/latest/LICENSE) |
+| [![beevelop/claude](https://img.shields.io/badge/beevelop%2Fclaude-grey?style=flat-square&logo=github)](https://github.com/beevelop/docker-claude) | [![beevelop/claude Docker Hub pulls](https://img.shields.io/docker/pulls/beevelop/claude?style=flat-square)](https://hub.docker.com/r/beevelop/claude)<br>[![beevelop/claude Docker Hub stars](https://img.shields.io/docker/stars/beevelop/claude?style=flat-square)](https://hub.docker.com/r/beevelop/claude)<br>[![beevelop/claude latest image size](https://img.shields.io/docker/image-size/beevelop/claude/latest?style=flat-square)](https://hub.docker.com/r/beevelop/claude/tags?name=latest) | [![beevelop/claude build status](https://img.shields.io/github/actions/workflow/status/beevelop/docker-claude/docker.yml?style=flat-square&branch=latest)](https://github.com/beevelop/docker-claude/actions/workflows/docker.yml) | [![beevelop/claude last pushed to Docker Hub](https://img.shields.io/docker/last-updated/beevelop/claude?style=flat-square&label=image%20pushed)](https://hub.docker.com/r/beevelop/claude/tags) | [![beevelop/claude latest Docker Hub tag](https://img.shields.io/badge/image%20tag-latest-blue?style=flat-square)](https://hub.docker.com/r/beevelop/claude/tags?name=latest)<br>[![CalVer YYYY.MM.MICRO](https://img.shields.io/badge/CalVer-YYYY.MM.MICRO-22bfda.svg?style=flat-square)](https://calver.org/) | [![beevelop/claude license](https://img.shields.io/github/license/beevelop/docker-claude?style=flat-square)](https://github.com/beevelop/docker-claude/blob/latest/LICENSE) |
+| [![beevelop/nodejs](https://img.shields.io/badge/beevelop%2Fnodejs-grey?style=flat-square&logo=github)](https://github.com/beevelop/docker-nodejs) | [![beevelop/nodejs Docker Hub pulls](https://img.shields.io/docker/pulls/beevelop/nodejs?style=flat-square)](https://hub.docker.com/r/beevelop/nodejs)<br>[![beevelop/nodejs Docker Hub stars](https://img.shields.io/docker/stars/beevelop/nodejs?style=flat-square)](https://hub.docker.com/r/beevelop/nodejs)<br>[![beevelop/nodejs latest image size](https://img.shields.io/docker/image-size/beevelop/nodejs/latest?style=flat-square)](https://hub.docker.com/r/beevelop/nodejs/tags?name=latest) | [![beevelop/nodejs build status](https://img.shields.io/github/actions/workflow/status/beevelop/docker-nodejs/docker.yml?style=flat-square&branch=latest)](https://github.com/beevelop/docker-nodejs/actions/workflows/docker.yml) | [![beevelop/nodejs GitHub release date](https://img.shields.io/github/release-date/beevelop/docker-nodejs?style=flat-square&display_date=published_at)](https://github.com/beevelop/docker-nodejs/releases/latest) | [![beevelop/nodejs latest GitHub release](https://img.shields.io/github/v/release/beevelop/docker-nodejs?style=flat-square)](https://github.com/beevelop/docker-nodejs/releases/latest)<br>[![CalVer YYYY.MM.MICRO](https://img.shields.io/badge/CalVer-YYYY.MM.MICRO-22bfda.svg?style=flat-square)](https://calver.org/) | [![beevelop/nodejs license](https://img.shields.io/github/license/beevelop/docker-nodejs?style=flat-square)](https://github.com/beevelop/docker-nodejs/blob/latest/LICENSE) |
+| [![beevelop/nodejs-python](https://img.shields.io/badge/beevelop%2Fnodejs--python-grey?style=flat-square&logo=github)](https://github.com/beevelop/docker-nodejs-python) | [![beevelop/nodejs-python Docker Hub pulls](https://img.shields.io/docker/pulls/beevelop/nodejs-python?style=flat-square)](https://hub.docker.com/r/beevelop/nodejs-python)<br>[![beevelop/nodejs-python Docker Hub stars](https://img.shields.io/docker/stars/beevelop/nodejs-python?style=flat-square)](https://hub.docker.com/r/beevelop/nodejs-python)<br>[![beevelop/nodejs-python latest image size](https://img.shields.io/docker/image-size/beevelop/nodejs-python/latest?style=flat-square)](https://hub.docker.com/r/beevelop/nodejs-python/tags?name=latest) | [![beevelop/nodejs-python build status](https://img.shields.io/github/actions/workflow/status/beevelop/docker-nodejs-python/docker.yml?style=flat-square&branch=latest)](https://github.com/beevelop/docker-nodejs-python/actions/workflows/docker.yml) | [![beevelop/nodejs-python GitHub release date](https://img.shields.io/github/release-date/beevelop/docker-nodejs-python?style=flat-square&display_date=published_at)](https://github.com/beevelop/docker-nodejs-python/releases/latest) | [![beevelop/nodejs-python latest GitHub release](https://img.shields.io/github/v/release/beevelop/docker-nodejs-python?style=flat-square)](https://github.com/beevelop/docker-nodejs-python/releases/latest)<br>[![CalVer YYYY.MM.MICRO](https://img.shields.io/badge/CalVer-YYYY.MM.MICRO-22bfda.svg?style=flat-square)](https://calver.org/) | [![beevelop/nodejs-python license](https://img.shields.io/github/license/beevelop/docker-nodejs-python?style=flat-square)](https://github.com/beevelop/docker-nodejs-python/blob/latest/LICENSE) |
+| [![beevelop/uniqush](https://img.shields.io/badge/beevelop%2Funiqush-grey?style=flat-square&logo=github)](https://github.com/beevelop/docker-uniqush) | [![beevelop/uniqush Docker Hub pulls](https://img.shields.io/docker/pulls/beevelop/uniqush?style=flat-square)](https://hub.docker.com/r/beevelop/uniqush)<br>[![beevelop/uniqush Docker Hub stars](https://img.shields.io/docker/stars/beevelop/uniqush?style=flat-square)](https://hub.docker.com/r/beevelop/uniqush)<br>[![beevelop/uniqush latest image size](https://img.shields.io/docker/image-size/beevelop/uniqush/latest?style=flat-square)](https://hub.docker.com/r/beevelop/uniqush/tags?name=latest) | [![beevelop/uniqush build status](https://img.shields.io/github/actions/workflow/status/beevelop/docker-uniqush/docker.yml?style=flat-square&branch=latest)](https://github.com/beevelop/docker-uniqush/actions/workflows/docker.yml) | [![beevelop/uniqush GitHub release date](https://img.shields.io/github/release-date/beevelop/docker-uniqush?style=flat-square&display_date=published_at)](https://github.com/beevelop/docker-uniqush/releases/latest) | [![beevelop/uniqush latest GitHub release](https://img.shields.io/github/v/release/beevelop/docker-uniqush?style=flat-square)](https://github.com/beevelop/docker-uniqush/releases/latest)<br>[![CalVer YYYY.MM.MICRO](https://img.shields.io/badge/CalVer-YYYY.MM.MICRO-22bfda.svg?style=flat-square)](https://calver.org/) | [![beevelop/uniqush license](https://img.shields.io/github/license/beevelop/docker-uniqush?style=flat-square)](https://github.com/beevelop/docker-uniqush/blob/latest/LICENSE) |
+| [![beevelop/shields](https://img.shields.io/badge/beevelop%2Fshields-grey?style=flat-square&logo=github)](https://github.com/beevelop/docker-shields) | [![beevelop/shields Docker Hub pulls](https://img.shields.io/docker/pulls/beevelop/shields?style=flat-square)](https://hub.docker.com/r/beevelop/shields)<br>[![beevelop/shields Docker Hub stars](https://img.shields.io/docker/stars/beevelop/shields?style=flat-square)](https://hub.docker.com/r/beevelop/shields)<br>[![beevelop/shields latest image size](https://img.shields.io/docker/image-size/beevelop/shields/latest?style=flat-square)](https://hub.docker.com/r/beevelop/shields/tags?name=latest) | [![beevelop/shields has no GitHub Actions workflow](https://img.shields.io/badge/build-no%20workflow-lightgrey?style=flat-square)](https://github.com/beevelop/docker-shields/actions) | [![beevelop/shields last pushed to Docker Hub](https://img.shields.io/docker/last-updated/beevelop/shields?style=flat-square&label=image%20pushed)](https://hub.docker.com/r/beevelop/shields/tags) | [![beevelop/shields latest Docker Hub tag](https://img.shields.io/badge/image%20tag-latest-blue?style=flat-square)](https://hub.docker.com/r/beevelop/shields/tags?name=latest) | [![beevelop/shields license](https://img.shields.io/github/license/beevelop/docker-shields?style=flat-square)](https://github.com/beevelop/docker-shields) |
 
-3. Base64-encode the private key and pass it via the `DEPLOY_KEY_B64` environment variable:
-   ```bash
-   base64 < deploy_key | tr -d '\n'
-   ```
+### Use tags where possible, because
 
-On first start, if `GIT_REPO` is set and `/workspace` is empty, the entrypoint clones the repository automatically.
+![One does not simply use latest](https://i.imgflip.com/1fgwxr.jpg)
 
-## Volumes
-
-| Path | Purpose |
-|------|---------|
-| `/home/developer/.claude` | Claude credentials, config, and history (persists login across restarts) |
-| `/workspace` | Project files (auto-cloned from `GIT_REPO`) |
-
-## BeeCompose Deployment
-
-See the [BeeCompose claude-code service](https://github.com/beevelop/beecompose/tree/main/services/claude-code) for a production-ready Docker Compose setup with health checks, logging, and secrets management.
-
-## Versioning
-
-This image uses [CalVer](https://calver.org/) (`YYYY.MM.MICRO`).
-
-## License
-
-Copyright (c) 2025-2026 [Maik Hummel](https://www.beevelop.com). Licensed under the [MIT License](LICENSE).
+[MIT license](LICENSE)
