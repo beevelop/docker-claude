@@ -2,6 +2,27 @@
 # check=error=true
 FROM node:24.23.0-trixie-slim@sha256:83079001d4ca6bf276035aa1c7b819b9542fc87a858a4fdc52ccc014bbf92143 AS node
 
+# Port npm 11.21.3's archive calls until Node ships npm with tar 8 support.
+RUN --mount=type=bind,source=patches/npm-11.21.3-tar-8.patch,target=/tmp/npm-tar.patch \
+    set -eu; \
+    test "$(npm --version)" = 11.21.3; \
+    npm_dir=/usr/local/lib/node_modules/npm; \
+    npm_tar_dir="$npm_dir/node_modules/tar"; \
+    test "$(node -p "require('$npm_tar_dir/package.json').version")" = 7.5.22; \
+    tmp_dir="$(mktemp -d)"; \
+    trap 'rm -rf "$tmp_dir"' EXIT; \
+    apt-get update; \
+    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates curl patch; \
+    rm -rf /var/lib/apt/lists/*; \
+    curl --fail --silent --show-error --location --retry 3 \
+        https://registry.npmjs.org/tar/-/tar-8.1.2.tgz \
+        --output "$tmp_dir/npm-tar.tgz"; \
+    printf '%s  %s\n' cb37600ca3ea445944601b532553fdd614f6cf24f069d4730002e519c7261a1358b9c576889c928502d3752021fd863d79f2e68cd8e492db2f03085583a4a27f "$tmp_dir/npm-tar.tgz" | sha512sum --check --strict; \
+    patch --batch --forward --fuzz=0 -p1 -d "$npm_dir" < /tmp/npm-tar.patch; \
+    rm -rf "$npm_tar_dir"; \
+    mkdir "$npm_tar_dir"; \
+    tar -xzf "$tmp_dir/npm-tar.tgz" -C "$npm_tar_dir" --strip-components=1 --no-same-owner
+
 FROM ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd AS claude-download
 ARG CLAUDE_CODE_VERSION=2.1.336
 ARG TARGETARCH

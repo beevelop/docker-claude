@@ -22,8 +22,17 @@ env:
 
 jobs:
   validate:
-    runs-on: ubuntu-24.04
+    name: Validate (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
     steps:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -38,10 +47,10 @@ jobs:
         with:
           context: .
           load: true
-          platforms: linux/amd64
+          platforms: linux/${{ matrix.arch }}
           tags: winter-clean:test
-          cache-from: type=gha,scope=test
-          cache-to: type=gha,scope=test,mode=max,ignore-error=true
+          cache-from: type=gha,scope=test-${{ matrix.arch }}
+          cache-to: type=gha,scope=test-${{ matrix.arch }},mode=max,ignore-error=true
           no-cache-filters: ${{ github.event_name == 'schedule' && 'runtime' || '' }}
       - name: Test the image
         run: |
@@ -60,9 +69,12 @@ jobs:
             test -w /workspace
             node --version
             npm --version
+            npx --version
             python3 --version
             ssh-keygen -F github.com -f /etc/ssh/ssh_known_hosts
           '
+      - name: Smoke-test npm package archives
+        run: docker run --rm --network none --entrypoint sh -i winter-clean:test < .github/scripts/npm-archive-smoke.sh
 
   publish:
     needs: validate
@@ -111,7 +123,8 @@ jobs:
           sbom: true
           provenance: mode=max
           cache-from: |
-            type=gha,scope=test
+            type=gha,scope=test-amd64
+            type=gha,scope=test-arm64
             type=gha,scope=publish
           cache-to: type=gha,scope=publish,mode=max,ignore-error=true
           no-cache-filters: ${{ github.event_name == 'schedule' && 'runtime' || '' }}

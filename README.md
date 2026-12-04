@@ -56,6 +56,8 @@ docker run --rm beevelop/claude:local --version
 
 The Dockerfile pins the Claude Code release and verifies the native binary against Anthropic's release manifest. To try the current vendor channel locally, pass `--build-arg CLAUDE_CODE_VERSION=stable` or `latest` and build with `--no-cache`. Update the deployed CLI by rebuilding or pulling the image.
 
+The image keeps npm 11.21.3 from Node.js and patches it to use the verified `tar` 8.1.2 release. When updating Node.js, check its bundled npm and `tar` versions and remove the compatibility patch once upstream ships the fix. CI tests npm package archives offline on both image architectures.
+
 ## All Docker images
 
 | Badge | Docker Hub | Build Status | Published | Release / Tag | License |
