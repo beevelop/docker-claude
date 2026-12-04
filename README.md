@@ -1,3 +1,13 @@
+![GitHub Workflow Status](https://img.shields.io/github/actions/workflow/status/beevelop/docker-claude/docker.yml?style=for-the-badge)
+![Docker Pulls](https://img.shields.io/docker/pulls/beevelop/claude.svg?style=for-the-badge)
+![Docker Stars](https://img.shields.io/docker/stars/beevelop/claude?style=for-the-badge)
+![Docker Image Size (tag)](https://img.shields.io/docker/image-size/beevelop/claude/latest?style=for-the-badge)
+![License](https://img.shields.io/github/license/beevelop/docker-claude?style=for-the-badge)
+[![GitHub release](https://img.shields.io/github/release/beevelop/docker-claude.svg?style=for-the-badge)](https://github.com/beevelop/docker-claude/releases)
+![GitHub Release Date](https://img.shields.io/github/release-date/beevelop/docker-claude?style=for-the-badge)
+![CalVer](https://img.shields.io/badge/CalVer-YYYY.MM.MICRO-22bfda.svg?style=for-the-badge)
+[![Beevelop](https://img.shields.io/badge/-%20Made%20with%20%F0%9F%8D%AF%20by%20%F0%9F%90%9Dvelop-blue.svg?style=for-the-badge)](https://beevelop.com)
+
 # beevelop/claude
 
 A container for [Claude Code Remote Control](https://code.claude.com/docs/en/remote-control) on a remote development machine. It includes Claude Code, Node.js 24 LTS, Python 3, Git, and common build tools on Ubuntu 26.04 LTS. Images are published for `linux/amd64` and `linux/arm64`.
